@@ -1,0 +1,12 @@
+fastapi==0.95.2
+uvicorn==0.22.0
+SQLAlchemy==2.0.20
+psycopg2-binary==2.9.7
+pydantic==1.10.12
+python-multipart==0.0.6
+celery==5.3.0
+redis==4.6.0
+aiofiles==23.1.0
+requests==2.31.0
+python-dotenv==1.0.0
+  

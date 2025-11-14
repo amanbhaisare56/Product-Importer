@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Product Importer</title>
+  <style>
+    body { font-family: Arial; margin: 20px; max-width: 900px }
+    .progress { width: 100%; background:#eee; border-radius:6px; overflow:hidden }
+    .bar { height:20px; width:0%; background:#4caf50; transition: width 0.3s }
+    table { width:100%; border-collapse: collapse; margin-top: 10px }
+    th,td { border: 1px solid #ddd; padding:8px; }
+  </style>
+</head>
+<body>
+<h2>Product Importer</h2>
+
+<section>
+  <h3>Upload CSV</h3>
+  <input type="file" id="file" accept=".csv" />
+  <button onclick="upload()">Upload</button>
+  <div id="status"></div>
+  <div class="progress" style="margin-top:8px"><div class="bar" id="bar"></div></div>
+  <pre id="log"></pre>
+</section>
+
+<hr/>
+
+<section>
+  <h3>Products</h3>
+  <div>
+    Filter SKU: <input id="filter_sku" />
+    Name: <input id="filter_name" />
+    Active: <select id="filter_active"><option value="">All</option><option value="true">Active</option><option value="false">Inactive</option></select>
+    <button onclick="loadProducts()">Filter</button>
+    <button onclick="deleteAll()">Delete All Products</button>
+  </div>
+  <div id="products"></div>
+</section>
+
+<hr/>
+
+<section>
+  <h3>Webhooks</h3>
+  <div>
+    URL: <input id="wh_url" style="width:400px" />
+    Event: <input id="wh_event" value="import_complete" />
+    <button onclick="addWebhook()">Add</button>
+    <button onclick="listHooks()">List</button>
+  </div>
+  <pre id="hooks"></pre>
+</section>
+
+<script>
+const API = location.origin.replace(/:[0-9]+$/,'') + ':8000'; // assumes backend on :8000 when running locally with docker
+function log(msg){ document.getElementById('log').textContent += msg + "\n"; }
+
+async function upload(){
+  const f = document.getElementById('file').files[0];
+  if(!f){ alert('Pick a file'); return; }
+  const form = new FormData();
+  form.append("file", f);
+  const res = await fetch(API + '/upload', { method:'POST', body: form});
+  const data = await res.json();
+  const uid = data.upload_id;
+  document.getElementById('status').innerText = 'Upload queued: ' + uid;
+  // open websocket to watch progress
+  const ws = new WebSocket('ws://'+location.hostname+':8000/ws/progress/' + uid);
+  ws.onmessage = (evt) => {
+    try {
+      const p = JSON.parse(evt.data);
+      document.getElementById('status').innerText = p.status + ' - ' + (p.percent||0) + '%';
+      document.getElementById('bar').style.width = (p.percent || 0) + '%';
+      log(JSON.stringify(p));
+      if((p.percent||0) >= 100){
+        ws.close();
+        loadProducts();
+      }
+    } catch(e){
+      console.log('ws parse', e);
+    }
+  };
+  ws.onclose = ()=> log('progress socket closed');
+}
+
+async function loadProducts(page=1){
+  const sku = document.getElementById('filter_sku').value;
+  const name = document.getElementById('filter_name').value;
+  const active = document.getElementById('filter_active').value;
+  let url = API + '/products?page=' + page;
+  if(sku) url += '&sku=' + encodeURIComponent(sku);
+  if(name) url += '&name=' + encodeURIComponent(name);
+  if(active) url += '&active=' + active;
+  const res = await fetch(url);
+  const data = await res.json();
+  const items = data.items || [];
+  let html = '<table><tr><th>SKU</th><th>Name</th><th>Active</th><th>Actions</th></tr>';
+  for(const it of items){
+    html += `<tr>
+      <td>${it.sku}</td>
+      <td>${it.name||''}</td>
+      <td>${it.active}</td>
+      <td>
+        <button onclick='edit(${it.id})'>Edit</button>
+        <button onclick='del(${it.id})'>Delete</button>
+      </td>
+    </tr>`;
+  }
+  html += '</table>';
+  document.getElementById('products').innerHTML = html;
+}
+
+async function del(id){
+  if(!confirm('Are you sure?')) return;
+  const r = await fetch(API + '/products/' + id, { method:'DELETE' });
+  if(r.ok) loadProducts();
+}
+
+async function deleteAll(){
+  if(!confirm("Are you sure? This cannot be undone.")) return;
+  const r = await fetch(API + '/products', { method:'DELETE' });
+  if(r.ok) { alert('Deleted'); loadProducts(); }
+}
+
+function edit(id){
+  const sku = prompt('New SKU?');
+  if(!sku) return;
+  const name = prompt('Name?');
+  fetch(API + '/products/' + id, {
+    method:'PUT', headers:{'content-type':'application/json'},
+    body: JSON.stringify({ sku, name })
+  }).then(()=> loadProducts());
+}
+
+// webhooks
+async function addWebhook(){
+  const url = document.getElementById('wh_url').value;
+  const event = document.getElementById('wh_event').value;
+  const r = await fetch(API + '/webhooks', {
+    method:'POST', headers:{'content-type':'application/json'},
+    body: JSON.stringify({ url, event })
+  });
+  if(r.ok) alert('Added');
+  listHooks();
+}
+async function listHooks(){
+  const r = await fetch(API + '/webhooks');
+  const all = await r.json();
+  document.getElementById('hooks').textContent = JSON.stringify(all, null, 2);
+}
+
+window.onload = ()=> loadProducts();
+</script>
+</body>
+</html>
